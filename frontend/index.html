@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Safe Link Analyzer</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+    <!-- Visible banner showing whether results are simulated or live -->
+    <div id="modeBanner" class="demo-banner" role="status">
+        <span aria-hidden="true">&#9888;&#65039;</span>
+        <strong>Simulated results</strong> — DEMO_MODE is enabled (mock data only). No tool can guarantee full protection.
+    </div>
+
+    <main class="container">
+        <header class="page-header">
+            <div class="brand">
+                <span class="brand-icon" aria-hidden="true">&#128737;&#65039;</span>
+                <h1>Safe Link Analyzer</h1>
+            </div>
+            <p class="subtitle">Check a website link for warning signs before you open it.</p>
+        </header>
+
+        <!-- URL input form -->
+        <section class="card scanner-card" aria-labelledby="scanner-heading">
+            <h2 id="scanner-heading" class="section-title">Analyze a URL</h2>
+
+            <form id="analyzeForm" novalidate>
+                <label for="urlInput" class="input-label">Website URL</label>
+                <div class="input-row">
+                    <input
+                        type="url"
+                        id="urlInput"
+                        name="url"
+                        placeholder="https://example.com"
+                        inputmode="url"
+                        autocomplete="off"
+                        spellcheck="false"
+                        aria-describedby="inputError"
+                        required
+                    >
+                    <button type="submit" id="analyzeBtn">Analyze</button>
+                </div>
+                <p id="inputError" class="error-message" role="alert" hidden></p>
+            </form>
+
+            <!-- Quick mock examples (one per verdict) -->
+            <div class="examples" aria-label="Example URLs">
+                <span class="examples-label">Try an example:</span>
+                <div class="example-buttons">
+                    <button type="button" class="chip" data-url="https://example.com">Safe example</button>
+                    <button type="button" class="chip" data-url="http://login-verify-account.example.com/update">Suspicious example</button>
+                    <button type="button" class="chip" data-url="http://198.51.100.42/free-prize-claim">Dangerous example</button>
+                    <button type="button" class="chip" data-url="https://timeout.example.invalid">Unable to verify example</button>
+                </div>
+            </div>
+        </section>
+
+        <!-- Loading state -->
+        <section id="loadingState" class="card loading-card" aria-live="polite" hidden>
+            <div class="spinner" aria-hidden="true"></div>
+            <p class="loading-text">Analyzing URL (simulated check)...</p>
+        </section>
+
+        <!-- Result card -->
+        <section id="resultCard" class="card result-card" aria-live="polite" hidden>
+            <div id="verdictBadge" class="verdict-badge">
+                <span id="verdictIcon" class="verdict-icon" aria-hidden="true"></span>
+                <span id="verdictText" class="verdict-text"></span>
+            </div>
+
+            <div class="result-meta">
+                <div class="meta-row">
+                    <span class="meta-label">Analyzed URL</span>
+                    <!-- Plain text only, never a clickable link -->
+                    <code id="resultUrl" class="result-url"></code>
+                </div>
+                <div class="meta-row">
+                    <span class="meta-label">Checked at</span>
+                    <span id="resultTime" class="meta-value"></span>
+                </div>
+            </div>
+
+            <div class="reasons-block">
+                <h3 class="reasons-title">Reasons</h3>
+                <ul id="resultReasons" class="reasons-list"></ul>
+            </div>
+
+            <p id="resultDisclaimer" class="result-disclaimer">
+                Note: These indicators are simulated for this UI preview and cannot guarantee complete protection.
+            </p>
+        </section>
+
+        <!-- Scan history section (shows latest 20 scans) -->
+        <section class="card history-card" aria-labelledby="history-heading">
+            <h2 id="history-heading" class="section-title">Scan History <span class="history-note">(latest 20)</span></h2>
+            <p id="emptyHistory" class="empty-history">No scan history yet. Analyzed links will appear here.</p>
+            <ul id="historyList" class="history-list" hidden></ul>
+        </section>
+    </main>
+
+    <footer class="page-footer">
+        <p>Safe Link Analyzer (Project CS06) — Always double-check unexpected links before entering personal information.</p>
+    </footer>
+
+    <script src="script.js"></script>
+</body>
+</html>

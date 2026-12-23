@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>SafeLink Analyzer</title>
+    <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+
+<div class="container">
+
+    <h1>🛡️ SafeLink Analyzer</h1>
+    <p>Check whether a website link is safe or suspicious.</p>
+
+    <div class="scanner">
+        <h2>Check Your Website Link</h2>
+
+        <input
+            type="url"
+            id="url"
+            placeholder="Enter website URL"
+        >
+
+        <button onclick="analyzeURL()">
+            Analyze URL
+        </button>
+
+        <div id="result">
+            Your analysis result will appear here.
+        </div>
+    </div>
+
+</div>
+
+<script src="/static/script.js"></script>
+</body>
+</html>
