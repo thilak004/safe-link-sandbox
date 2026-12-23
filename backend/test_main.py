@@ -70,9 +70,14 @@ def vt_completed_responses(status="completed", stats=None):
         if stats is not None
         else {"malicious": 0, "suspicious": 0, "harmless": 60, "undetected": 5}
     )
+    poll_count = 1 if status == "completed" else 3
     return [
+        FakeResponse(404, {"error": {"code": "NotFoundError"}}),
         FakeResponse(200, {"data": {"type": "analysis", "id": "u-test-123"}}),
-        FakeResponse(200, {"data": {"attributes": {"status": status, "stats": stats}}}),
+        *[
+            FakeResponse(200, {"data": {"attributes": {"status": status, "stats": stats}}})
+            for _ in range(poll_count)
+        ],
     ]
 
 
@@ -80,6 +85,7 @@ def vt_completed_responses(status="completed", stats=None):
 def temp_db_and_demo_mode(tmp_path, monkeypatch):
     test_db_path = tmp_path / "test_scans.db"
     monkeypatch.setattr(main, "DB_PATH", test_db_path)
+    monkeypatch.setattr(main.time, "sleep", lambda _: None)
     monkeypatch.setenv("DEMO_MODE", "true")
     monkeypatch.delenv("VT_API_KEY", raising=False)
     main.init_db()
@@ -212,10 +218,46 @@ def test_vt_verdict_mapping_and_sanitized_submission(monkeypatch, status, stats,
     assert data["verdict"] == expected_verdict
     assert data["url"] == "https://example.com/path"
 
-    assert recorded[0][0] == "POST"
-    assert recorded[0][1] == "https://www.virustotal.com/api/v3/urls"
-    assert recorded[0][3] == {"url": "https://example.com/path"}
-    assert recorded[0][2]["x-apikey"] == "fake-test-key"
+    assert recorded[0][0] == "GET"
+    assert recorded[0][1].startswith("https://www.virustotal.com/api/v3/urls/")
+    assert recorded[1][0] == "POST"
+    assert recorded[1][1] == "https://www.virustotal.com/api/v3/urls"
+    assert recorded[1][3] == {"url": "https://example.com/path"}
+    assert recorded[1][2]["x-apikey"] == "fake-test-key"
+
+
+def test_vt_uses_existing_report_first_without_resubmitting(monkeypatch):
+    monkeypatch.setenv("DEMO_MODE", "false")
+    monkeypatch.setenv("VT_API_KEY", "fake-test-key")
+
+    recorded = []
+    responses = [
+        FakeResponse(
+            200,
+            {
+                "data": {
+                    "attributes": {
+                        "last_analysis_stats": {
+                            "malicious": 0,
+                            "suspicious": 0,
+                            "harmless": 62,
+                            "undetected": 3,
+                        }
+                    }
+                }
+            },
+        )
+    ]
+    monkeypatch.setattr(main.httpx, "Client", lambda timeout: FakeHttpxClient(responses, recorded))
+    monkeypatch.setattr(main.sandbox, "run_sandbox_inspection", lambda url: clean_sandbox_ok(url))
+
+    response = client.post("/api/scan", json={"url": "https://example.com"})
+    assert response.status_code == 200
+    data = response.json()
+    assert data["verdict"] == "safe"
+    assert len(recorded) == 1
+    assert recorded[0][0] == "GET"
+    assert recorded[0][1].startswith("https://www.virustotal.com/api/v3/urls/")
 
 
 def test_vt_rate_limit_returns_unable_to_verify(monkeypatch):
@@ -237,7 +279,10 @@ def test_vt_api_500_failure_never_returns_safe(monkeypatch):
     monkeypatch.setenv("DEMO_MODE", "false")
     monkeypatch.setenv("VT_API_KEY", "fake-test-key")
 
-    responses = [FakeResponse(500, {"error": {"message": "server error"}})]
+    responses = [
+        FakeResponse(404, {"error": {"code": "NotFoundError"}}),
+        FakeResponse(500, {"error": {"message": "server error"}}),
+    ]
     monkeypatch.setattr(main.httpx, "Client", lambda timeout: FakeHttpxClient(responses))
     monkeypatch.setattr(main.sandbox, "run_sandbox_inspection", lambda url: clean_sandbox_ok(url))
 

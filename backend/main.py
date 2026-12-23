@@ -1,6 +1,8 @@
+import base64
 import json
 import os
 import sqlite3
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import List
@@ -25,6 +27,8 @@ DB_PATH = Path(__file__).resolve().parent / "scans.db"
 
 VT_BASE_URL = "https://www.virustotal.com/api/v3"
 VT_TIMEOUT_SECONDS = 10.0
+VT_POLL_ATTEMPTS = 3
+VT_POLL_INTERVAL_SECONDS = 3.0
 VT_DANGEROUS_THRESHOLD = 3  # 3 or more malicious detections = Dangerous
 
 app = FastAPI(title="Safe Link Analyzer API")
@@ -244,8 +248,13 @@ def map_vt_stats_to_verdict(status: str, stats: dict) -> tuple[str, List[str]]:
     )
 
 
+def vt_url_id(sanitized_url: str) -> str:
+    """Return the VirusTotal API v3 base64url identifier (unpadded) for a URL."""
+    return base64.urlsafe_b64encode(sanitized_url.encode("utf-8")).decode("ascii").rstrip("=")
+
+
 def scan_with_virustotal(sanitized_url: str) -> tuple[str, List[str]]:
-    """Submit a sanitized URL to VirusTotal API v3 and fetch its analysis status."""
+    """Look up a sanitized URL in VirusTotal API v3, submitting and briefly polling if needed."""
     api_key = get_vt_api_key()
     if not api_key:
         return (
@@ -263,7 +272,37 @@ def scan_with_virustotal(sanitized_url: str) -> tuple[str, List[str]]:
 
     try:
         with httpx.Client(timeout=VT_TIMEOUT_SECONDS) as client:
-            # 1. Submit the sanitized URL (POST /api/v3/urls)
+            # 1. Check for an existing completed VirusTotal report first (saves quota & avoids queueing)
+            url_id = vt_url_id(sanitized_url)
+            existing_resp = client.get(
+                f"{VT_BASE_URL}/urls/{url_id}",
+                headers=headers,
+            )
+
+            if existing_resp.status_code == 200:
+                existing_attrs = existing_resp.json().get("data", {}).get("attributes", {})
+                existing_stats = existing_attrs.get("last_analysis_stats") or {}
+                if sum(int(v or 0) for v in existing_stats.values()) > 0:
+                    return map_vt_stats_to_verdict("completed", existing_stats)
+            elif existing_resp.status_code == 429:
+                return (
+                    "unable_to_verify",
+                    [
+                        "VirusTotal rate limit exceeded (HTTP 429).",
+                        "Please wait a minute and try again.",
+                    ],
+                )
+            elif existing_resp.status_code in {401, 403}:
+                return (
+                    "unable_to_verify",
+                    [
+                        "VirusTotal rejected the API key or access was denied.",
+                        "Please check VT_API_KEY in your .env file.",
+                    ],
+                )
+            # If 404 or no stats yet, proceed to submit the URL for analysis.
+
+            # 2. Submit the sanitized URL (POST /api/v3/urls)
             submit_resp = client.post(
                 f"{VT_BASE_URL}/urls",
                 headers=headers,
@@ -306,41 +345,51 @@ def scan_with_virustotal(sanitized_url: str) -> tuple[str, List[str]]:
                     ],
                 )
 
-            # 2. Fetch the analysis result (GET /api/v3/analyses/{id})
-            analysis_resp = client.get(
-                f"{VT_BASE_URL}/analyses/{analysis_id}",
-                headers=headers,
-            )
-
-            if analysis_resp.status_code == 429:
-                return (
-                    "unable_to_verify",
-                    [
-                        "VirusTotal rate limit exceeded while fetching results (HTTP 429).",
-                        "Please wait a minute and try again.",
-                    ],
-                )
-            if analysis_resp.status_code in {401, 403}:
-                return (
-                    "unable_to_verify",
-                    [
-                        "VirusTotal rejected the API key while fetching results.",
-                        "Please check VT_API_KEY in your .env file.",
-                    ],
-                )
-            if analysis_resp.status_code >= 400:
-                return (
-                    "unable_to_verify",
-                    [
-                        f"VirusTotal analysis lookup failed (HTTP {analysis_resp.status_code}).",
-                        "Because the check failed, this link is marked Unable to verify.",
-                    ],
+            # 3. Poll the analysis result briefly (GET /api/v3/analyses/{id})
+            status = "queued"
+            stats: dict = {}
+            for attempt in range(VT_POLL_ATTEMPTS):
+                analysis_resp = client.get(
+                    f"{VT_BASE_URL}/analyses/{analysis_id}",
+                    headers=headers,
                 )
 
-            analysis_data = analysis_resp.json()
-            attributes = analysis_data.get("data", {}).get("attributes", {})
-            status = str(attributes.get("status", "")).lower()
-            stats = attributes.get("stats") or {}
+                if analysis_resp.status_code == 429:
+                    return (
+                        "unable_to_verify",
+                        [
+                            "VirusTotal rate limit exceeded while fetching results (HTTP 429).",
+                            "Please wait a minute and try again.",
+                        ],
+                    )
+                if analysis_resp.status_code in {401, 403}:
+                    return (
+                        "unable_to_verify",
+                        [
+                            "VirusTotal rejected the API key while fetching results.",
+                            "Please check VT_API_KEY in your .env file.",
+                        ],
+                    )
+                if analysis_resp.status_code >= 400:
+                    return (
+                        "unable_to_verify",
+                        [
+                            f"VirusTotal analysis lookup failed (HTTP {analysis_resp.status_code}).",
+                            "Because the check failed, this link is marked Unable to verify.",
+                        ],
+                    )
+
+                analysis_data = analysis_resp.json()
+                attributes = analysis_data.get("data", {}).get("attributes", {})
+                status = str(attributes.get("status", "")).lower()
+                stats = attributes.get("stats") or {}
+
+                if status == "completed":
+                    return map_vt_stats_to_verdict(status, stats)
+
+                if attempt < VT_POLL_ATTEMPTS - 1:
+                    time.sleep(VT_POLL_INTERVAL_SECONDS)
+
             return map_vt_stats_to_verdict(status, stats)
 
     except httpx.TimeoutException:
