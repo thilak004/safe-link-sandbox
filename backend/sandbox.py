@@ -10,14 +10,17 @@ Safety guarantees:
 
 import ipaddress
 import json
+import os
 import shutil
 import socket
 import subprocess
-from typing import Callable, List, Tuple
+from pathlib import Path
+from typing import Callable, List, Optional, Tuple
 from urllib.parse import urlparse
 
 SANDBOX_IMAGE = "safelink-sandbox:latest"
 SANDBOX_NETWORK = "safelink-sandbox-net"
+SECCOMP_PROFILE_PATH = Path(__file__).resolve().parent.parent / "sandbox" / "seccomp_profile.json"
 DOCKER_TIMEOUT_SECONDS = 30
 
 BLOCKED_HOSTNAMES = {
@@ -105,9 +108,23 @@ def validate_url_target(
     return True, "ok"
 
 
+def find_docker_binary() -> Optional[str]:
+    """Locate the docker CLI binary, including the default Windows install path."""
+    docker_bin = shutil.which("docker")
+    if docker_bin:
+        return docker_bin
+
+    if os.name == "nt":
+        default_win = Path(r"C:\Program Files\Docker\Docker\resources\bin\docker.exe")
+        if default_win.is_file():
+            return str(default_win)
+
+    return None
+
+
 def is_docker_available() -> bool:
     """Return True only when Docker CLI is installed and the daemon responds."""
-    docker_bin = shutil.which("docker")
+    docker_bin = find_docker_binary()
     if not docker_bin:
         return False
     try:
@@ -123,25 +140,32 @@ def is_docker_available() -> bool:
         return False
 
 
-def build_docker_command(target_url: str) -> List[str]:
+def build_docker_command(target_url: str, docker_bin: str = "docker") -> List[str]:
     """Build the hardened, disposable `docker run` command (no mounts, no secrets, no socket)."""
-    return [
-        "docker",
+    cmd = [
+        docker_bin,
         "run",
         "--rm",
         "--read-only",
         "--tmpfs", "/tmp:rw,noexec,nosuid,size=64m",
+        "--tmpfs", "/home/sandbox:rw,noexec,nosuid,size=64m,uid=1001,gid=1001",
         "--shm-size=256m",
         "--user", "1001:1001",
         "--cap-drop", "ALL",
+        "--cap-add", "SYS_CHROOT",
         "--security-opt", "no-new-privileges",
+    ]
+    if SECCOMP_PROFILE_PATH.is_file():
+        cmd.extend(["--security-opt", f"seccomp={SECCOMP_PROFILE_PATH}"])
+    cmd.extend([
         "--memory=512m",
         "--cpus=1.0",
         "--pids-limit=128",
         "--network", SANDBOX_NETWORK,
         SANDBOX_IMAGE,
         target_url,
-    ]
+    ])
+    return cmd
 
 
 def run_sandbox_inspection(
@@ -157,14 +181,15 @@ def run_sandbox_inspection(
             "reason": reason,
         }
 
-    if not is_docker_available():
+    docker_bin = find_docker_binary()
+    if not docker_bin or not is_docker_available():
         return {
             "ok": False,
             "verdict": "unable_to_verify",
             "reason": "Docker isolation is unavailable. Refusing to open the URL on the host.",
         }
 
-    cmd = build_docker_command(target_url)
+    cmd = build_docker_command(target_url, docker_bin=docker_bin)
 
     try:
         proc = subprocess.run(

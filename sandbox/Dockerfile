@@ -9,6 +9,10 @@
 
 FROM mcr.microsoft.com/playwright/python:v1.49.1-jammy
 
+# The Playwright Python base image includes browser binaries in /ms-playwright
+# but requires installing the matching Python package explicitly.
+RUN pip install --no-cache-dir playwright==1.49.1
+
 # Create a dedicated non-root user (UID/GID 1001)
 RUN groupadd --gid 1001 sandbox && \
     useradd --uid 1001 --gid 1001 --create-home --shell /bin/false sandbox
